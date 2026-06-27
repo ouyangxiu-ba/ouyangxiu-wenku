@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <title>六一文枢 · 文库检索</title>
+  <script src="chart.js"></script> <!-- 使用你本地的 chart.js -->
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    /* 确保图表容器有足够空间 */
+    #yearChart, #placeChart {
+      width: 100% !important;
+      max-width: 300px;
+    }
+  </style>
+</head>
+<body class="search-page">
+  <h1>六一文枢 · 文库检索</h1>
+
+  <!-- 搜索与筛选 -->
+  <div class="filters">
+    <input type="text" id="searchInput" placeholder="搜索标题或全文..." />
+    
+    <select id="genreFilter">
+      <option value="">全部文体</option>
+    </select>
+    
+    <select id="juanFilter">
+      <option value="">全部卷数</option>
+    </select>
+    
+    <button onclick="applyFilters()">应用筛选</button>
+  </div>
+
+  <div style="display: flex; gap: 30px;">
+    <!-- 左侧：文章列表 -->
+    <div style="flex: 3;">
+      <div class="article-list" id="articleList"></div>
+    </div>
+
+    <!-- 右侧：人物 + 图表 -->
+    <div style="flex: 1;">
+      <div class="sidebar">
+        <h3>相关人物</h3>
+        <div id="personTags"></div>
+      </div>
+
+      <div class="sidebar">
+        <h3>创作时期分布</h3>
+        <div onclick="openChartModal('yearChart')" style="cursor: pointer;">
+    <canvas id="yearChart" height="180"></canvas>
+  </div>
+</div>
+
+      <div class="sidebar">
+        <h3>创作地点分布</h3>
+        <div onclick="openChartModal('placeChart')" style="cursor: pointer;">
+    <canvas id="placeChart" height="180"></canvas>
+  </div>
+</div>
+
+<!-- 模态框（放在 body 最底部） -->
+<div id="chartModal" class="modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); z-index:9999;">
+  <div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:white; padding:20px; border-radius:10px; max-width:90vw; max-height:90vh; overflow:auto;">
+    <span onclick="closeChartModal()" style="float:right; font-size:24px; cursor:pointer; color:#999;">&times;</span>
+    <div id="modalChartImage" style="text-align:center;"></div>
+  </div>
+</div>
+
+  <!-- 全文弹窗 -->
+  <div class="modal" id="fullTextModal">
+    <div class="modal-content">
+      <span class="close-btn" onclick="closeModal()">&times;</span>
+      <h2 id="modalTitle"></h2>
+      <p id="modalContent"></p>
+    </div>
+  </div>
+
+  <script>
+    let allArticles = [];
+    let currentFiltered = [];
+
+    // 加载数据
+    fetch('articles.json')
+      .then(res => res.json())
+      .then(data => {
+        allArticles = data;
+        currentFiltered = [...data];
+        renderFilters();
+        renderPersonTags();
+        renderCharts();
+        renderArticleList();
+      });
+
+    function renderFilters() {
+      const genreSet = new Set(allArticles.map(a => a.genre).filter(g => g && g !== '未知'));
+      const juanSet = new Set(allArticles.map(a => a.juan).filter(j => j));
+      
+      const genreSel = document.getElementById('genreFilter');
+      genreSet.forEach(g => {
+        const opt = document.createElement('option');
+        opt.value = g;
+        opt.textContent = g;
+        genreSel.appendChild(opt);
+      });
+
+      const juanSel = document.getElementById('juanFilter');
+      [...juanSet].sort().forEach(j => {
+        const opt = document.createElement('option');
+        opt.value = j;
+        opt.textContent = j;
+        juanSel.appendChild(opt);
+      });
+    }
+
+    function renderPersonTags() {
+      const persons = ["范仲淹", "尹洙", "富弼", "韩琦", "王安石"];
+      const container = document.getElementById('personTags');
+      persons.forEach(p => {
+        const tag = document.createElement('span');
+        tag.className = 'person-tag';
+        tag.textContent = p;
+        tag.onclick = () => filterByPerson(p);
+        container.appendChild(tag);
+      });
+    }
+
+    function renderCharts() {
+      // ====== 1. 地点 → 时间段映射 ======
+      const placeToPeriod = {
+        '洛阳': '1030–1034',
+        '汴京': '1049–1054',
+        '滁州': '1045–1048',
+        '扬州': '1048–1049',
+        '颍州': '1054–1067'
+      };
+
+      const lifeStages = ['洛阳', '汴京', '滁州', '扬州', '颍州'];
+      const stageCounts = [0, 0, 0, 0, 0];
+
+      // ====== 2. 统计五大阶段文章数（支持多地点） ======
+      allArticles.forEach(article => {
+        const place = (article.place || '').trim();
+        if (!place || place === '未知') return;
+
+        const places = place.split(/[/,，\s]+/).map(p => p.trim()).filter(p => p);
+        places.forEach(loc => {
+          const index = lifeStages.indexOf(loc);
+          if (index !== -1) {
+            stageCounts[index]++;
+          }
+        });
+      });
+
+      // ====== 3. 柱状图：X轴用时间段 ======
+      const periodLabels = lifeStages.map(p => placeToPeriod[p]);
+
+     const yearCtx = document.getElementById('yearChart').getContext('2d');
+new Chart(yearCtx, {
+  type: 'bar',
+  data: {
+    labels: periodLabels,
+    datasets: [{
+      label: '文章数量',
+      data: stageCounts,
+      backgroundColor: ['#2c7bb6', '#abd9e9', '#fdae61', '#d7191c', '#8c510a']
+    }]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { beginAtZero: true, ticks: { color: '#000' } },
+      x: {
+        ticks: {
+          color: '#000',
+          font: { size: 11 },
+          autoSkip: false,
+          maxRotation: 0,
+          minRotation: 0,
+          padding: 20, // 增加间距
+          callback: function(value) {
+            return value;
+          }
+        },
+        grid: {
+          display: false
+        },
+        afterFit: function(scale) {
+          scale.height = 40; // 强制 X 轴高度，避免标签压住柱子
+        }
+      }
+    }
+  }
+});
+
+      // ====== 4. 饼图：拆分多地点，分别统计 ======
+      const placeMap = {};
+      allArticles.forEach(article => {
+        const place = (article.place || '').trim();
+        if (!place) return;
+
+        const places = place.split(/[/,，\s]+/).map(p => p.trim()).filter(p => p);
+        places.forEach(loc => {
+          placeMap[loc] = (placeMap[loc] || 0) + 1;
+        });
+      });
+
+      // 单独处理“未知”
+      const unknownCount = allArticles.filter(a => !a.place || a.place === '未知').length;
+      if (unknownCount > 0) {
+        placeMap['未知'] = unknownCount;
+      }
+
+      // ====== 5. 渲染饼图 ======
+      const placeCtx = document.getElementById('placeChart').getContext('2d');
+      new Chart(placeCtx, {
+        type: 'pie',
+        data: {
+          labels: Object.keys(placeMap),
+          datasets: [{
+            data: Object.values(placeMap),
+            backgroundColor: [
+              '#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF',
+              '#FF9F40', '#8AC926', '#1982C4', '#6A4C93', '#FF6B6B'
+            ]
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'bottom', labels: { font: { size: 10 } } }
+          }
+        }
+      });
+    }
+
+// 打开图表放大模态框
+function openChartModal(canvasId) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+
+  // 生成高清图片（1.0 表示最高质量）
+  const imgData = canvas.toDataURL('image/png', 1.0);
+
+  // 插入到模态框
+  const imgContainer = document.getElementById('modalChartImage');
+  imgContainer.innerHTML = `<img src="${imgData}" style="max-width:800px; max-height:600px; width:auto; height:auto;" />`;
+
+  // 显示模态框
+  document.getElementById('chartModal').style.display = 'block';
+}
+
+// 关闭模态框
+function closeChartModal() {
+  document.getElementById('chartModal').style.display = 'none';
+}
+
+    function applyFilters() {
+      const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+      const genre = document.getElementById('genreFilter').value;
+      const juan = document.getElementById('juanFilter').value;
+
+      currentFiltered = allArticles.filter(a => {
+        const matchKeyword = !keyword || 
+          a.title.toLowerCase().includes(keyword) || 
+          a.full_text.toLowerCase().includes(keyword);
+        const matchGenre = !genre || a.genre === genre;
+        const matchJuan = !juan || a.juan === juan;
+        return matchKeyword && matchGenre && matchJuan;
+      });
+
+      renderArticleList();
+    }
+
+    function filterByPerson(person) {
+      currentFiltered = allArticles.filter(a => a.mentions.includes(person));
+      renderArticleList();
+    }
+
+    function renderArticleList() {
+      const list = document.getElementById('articleList');
+      list.innerHTML = '';
+      currentFiltered.forEach(article => {
+        const div = document.createElement('div');
+        div.className = 'article-item';
+        div.innerHTML = `<strong>${article.title}</strong><br>${article.juan} · ${article.genre}`;
+        div.onclick = () => showFullText(article);
+        list.appendChild(div);
+      });
+    }
+
+    function showFullText(article) {
+      document.getElementById('modalTitle').textContent = `${article.title}（${article.juan}）`;
+      document.getElementById('modalContent').textContent = article.full_text;
+      document.getElementById('fullTextModal').style.display = 'flex';
+    }
+
+    function closeModal() {
+      document.getElementById('fullTextModal').style.display = 'none';
+    }
+
+    document.getElementById('searchInput').addEventListener('keypress', e => {
+      if (e.key === 'Enter') applyFilters();
+    });
+  </script>
+</body>
+</html>
+</html>
